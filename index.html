@@ -623,9 +623,11 @@ function setType(t){eType=t;document.querySelectorAll('.seg button').forEach(b=>
 function buyUI(){
   $('eBuyBox').hidden=!(eType==='out'&&eKind===LAB);
   const a=parseFloat($('eAmt').value)||0,b=parseFloat($('eBuy').value)||0;
-  $('eBuyN').innerHTML=b>0?(b<a?`هيتسجل: مصنعية <b>${fmt(a-b)}</b> + خامات <b>${fmt(b)}</b>`:'<span style="color:var(--red)">المشتريات لازم تكون أقل من المبلغ</span>'):'لو الصنايعي اشترى حاجة من المبلغ ده، اكتب قيمتها هنا وهتتسجل خامات لوحدها ومش هتتخصم من حقه.';
+  $('eBuyN').innerHTML=b>0&&!$('eParty').value.trim()?'<b style="color:var(--red)">اكتب اسم الصنايعي فوق علشان تقدر تحفظ</b>':b>0?(b<a?`هيتسجل: مصنعية <b>${fmt(a-b)}</b> + خامات <b>${fmt(b)}</b>`:'<span style="color:var(--red)">المشتريات لازم تكون أقل من المبلغ</span>'):'لو الصنايعي اشترى حاجة من المبلغ ده، اكتب قيمتها هنا وهتتسجل خامات لوحدها ومش هتتخصم من حقه.';
 }
-$('eBuy').oninput=$('eAmt').oninput=buyUI;
+/* لو البند فيه صنايعي واحد بس، اكتب اسمه لوحده */
+function autoParty(){if(eType!=='out'||eKind!==LAB||$('eParty').value.trim())return;const n=[...new Set(workers().filter(w=>w.item===$('eItem').value).map(w=>w.name))];if(n.length===1)$('eParty').value=n[0]}
+$('eAmt').oninput=$('eParty').oninput=buyUI;$('eBuy').oninput=()=>{autoParty();buyUI()};
 function setKind(k){eKind=k;document.querySelectorAll('#eKinds button,#eLab button').forEach(b=>b.classList.toggle('on',b.dataset.k===k));buyUI()}
 function fillKinds(){
   $('eLab').innerHTML=`<button type="button" data-k="${LAB}">${LAB}</button>`;
@@ -634,7 +636,7 @@ function fillKinds(){
 const onKind=ev=>{const b=ev.target.closest('button');if(!b)return;
   if(b.hasAttribute('data-new')){const n=(prompt('اسم النوع الجديد تحت الخامات (مثلاً: أدوات، رسوم):')||'').trim();if(!n||n===LAB)return;
     if(!db.meta.kinds.includes(n)){db.meta.kinds.push(n);db.meta.updatedAt=now();localStorage.setItem(KEY,JSON.stringify(db))}fillKinds();setKind(n);return}
-  setKind(b.dataset.k)};
+  setKind(b.dataset.k);autoParty()};
 $('eKinds').onclick=onKind;$('eLab').onclick=onKind;
 function fillItems(v){
   $('eItem').innerHTML=items().map(i=>`<option value="${i.id}">${esc(i.name)}</option>`).join('')+'<option value="__new">+ بند جديد...</option>';
@@ -654,13 +656,13 @@ function openEntry(type,id,pre){
   $('eDelBox').hidden=!e;$('dEntry').showModal();if(!e)setTimeout(()=>$('eAmt').focus(),50);
 }
 document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>setType(b.dataset.t));
-$('eItem').onchange=()=>{$('eNewItem').hidden=$('eItem').value!=='__new';if(!$('eNewItem').hidden)$('eNewItem').focus()};
+$('eItem').onchange=()=>{$('eNewItem').hidden=$('eItem').value!=='__new';if(!$('eNewItem').hidden)$('eNewItem').focus();else{autoParty();buyUI()}};
 $('fEntry').onsubmit=ev=>{
   const amount=parseFloat($('eAmt').value);
   if(!(amount>0)){ev.preventDefault();toast('اكتب المبلغ');return}
   const buy=eType==='out'&&eKind===LAB?parseFloat($('eBuy').value)||0:0;
   if(buy<0||(buy&&buy>=amount)){ev.preventDefault();toast('المشتريات لازم تكون أقل من المبلغ');return}
-  if(buy&&!$('eParty').value.trim()){ev.preventDefault();toast('اكتب اسم الصنايعي');return}
+  if(buy&&!$('eParty').value.trim()){ev.preventDefault();toast('اكتب اسم الصنايعي');$('eParty').focus();return}
   let item='',kind='',party='';
   if(eType==='out'){
     if($('eItem').value==='__new'){const n=$('eNewItem').value.trim();if(!n){ev.preventDefault();toast('اكتب اسم البند');return}item=newItem(n).id}
@@ -897,7 +899,8 @@ addEventListener('online',()=>sync());addEventListener('offline',updateSyncUI);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')sync()});
 
 /* ================= misc ================= */
-let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2500)}
+document.querySelectorAll('dialog').forEach(d=>d.addEventListener('close',()=>{if(d.contains($('toast')))document.body.appendChild($('toast'))}));
+let tt;function toast(m){const t=$('toast');(document.querySelector('dialog[open]')||document.body).appendChild(t);t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2500)}
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 render();sync();
 </script>
