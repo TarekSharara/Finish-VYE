@@ -250,6 +250,13 @@ input[type=number]{-moz-appearance:textfield;appearance:textfield}input[type=num
     <label>الصنايعي / المحل (اختياري)</label>
     <input id="eParty" type="text" list="partyList" placeholder="مثلاً: اسم الصنايعي أو المحل">
     <datalist id="partyList"></datalist>
+    <div id="eBuyBox" hidden>
+      <div class="two">
+        <div><label>اشترى منهم بكام؟ (اختياري)</label><input id="eBuy" type="number" inputmode="decimal" step="any" min="0" placeholder="0"></div>
+        <div><label>اشترى إيه؟</label><input id="eBuyD" type="text" placeholder="مثلاً: كلبسات"></div>
+      </div>
+      <div class="note" id="eBuyN"></div>
+    </div>
   </div>
   <label>ملاحظات (اختياري)</label>
   <textarea id="eNote"></textarea>
@@ -382,6 +389,7 @@ const money=(n,cls)=>`<span class="amt ${cls||''}"><bdi>${fmt(n)}</bdi></span>`;
 /* worker math */
 const agreed=w=>sum(w.lines||[],l=>(+l.q||0)*(+l.r||0));
 const wPays=w=>live().filter(e=>e.type==='out'&&e.item===w.item&&e.kind==='مصنعية'&&(e.party||'').trim()===w.name.trim());
+const wBuys=w=>live().filter(e=>isMat(e)&&e.item===w.item&&(e.party||'').trim()===w.name.trim()&&(e.buy||(e.note||'').startsWith('مشتريات من فلوس')));
 const paid=w=>sum(wPays(w),e=>e.amount);
 
 /* ================= Render ================= */
@@ -465,6 +473,7 @@ function renderWorkers(box,W,noAdd){
         ${(w.lines||[]).some(l=>l.x)?`<div class="xhead"><span>أعمال إضافية</span><b>${fmt(sum(w.lines.filter(l=>l.x),l=>(+l.q||0)*(+l.r||0)))}</b></div>${lineRows(w,true)}`:''}
         <div class="wtools"><button type="button" data-addline>+ سطر في الاتفاق</button><button type="button" data-addx>+ عمل إضافي</button><button type="button" data-pay>+ دفعة مصنعية</button></div>
         ${w.note!=null?`<input data-f="note" value="${esc(w.note||'')}" placeholder="ملاحظة" style="width:100%;margin-top:8px;padding:8px;border:1px solid #cbd5e1;border-radius:8px;font:inherit">`:''}
+        ${wBuys(w).length?`<div class="note">استلم <b>${fmt(p+sum(wBuys(w),e=>e.amount))}</b> − اشترى خامات <b>${fmt(sum(wBuys(w),e=>e.amount))}</b> = مصنعية <b>${fmt(p)}</b></div>`:''}
         <div class="pays">${P.length?P.map(e=>entryRow(e,false)).join(''):'<div class="empty" style="padding:12px">مفيش دفعات مصنعية مسجلة باسمه في البند ده</div>'}</div>
         <div class="wtools"><button type="button" data-editw>✎ تعديل البيانات</button><button type="button" class="dl" data-delw>حذف الصنايعي</button></div>
       </div></details>`}).join(''):'<div class="empty" style="padding:16px">مفيش صنايعية لسه</div>')
@@ -610,8 +619,14 @@ $('fWorker').onsubmit=ev=>{
 let editId=null,eType='out',eKind='خامات';
 function setType(t){eType=t;document.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
   $('eOutBox').hidden=t!=='out';$('eDescL').textContent=t==='out'?'البيان (اتصرف على إيه)':'البيان (منين)';
-  $('eDesc').placeholder=t==='out'?'مثلاً: عدد ٢ شكارة أسمنت':'مثلاً: نقدا / سحب من البنك';}
-function setKind(k){eKind=k;document.querySelectorAll('#eKinds button,#eLab button').forEach(b=>b.classList.toggle('on',b.dataset.k===k))}
+  $('eDesc').placeholder=t==='out'?'مثلاً: عدد ٢ شكارة أسمنت':'مثلاً: نقدا / سحب من البنك';buyUI()}
+function buyUI(){
+  $('eBuyBox').hidden=!(eType==='out'&&eKind===LAB);
+  const a=parseFloat($('eAmt').value)||0,b=parseFloat($('eBuy').value)||0;
+  $('eBuyN').innerHTML=b>0?(b<a?`هيتسجل: مصنعية <b>${fmt(a-b)}</b> + خامات <b>${fmt(b)}</b>`:'<span style="color:var(--red)">المشتريات لازم تكون أقل من المبلغ</span>'):'لو الصنايعي اشترى حاجة من المبلغ ده، اكتب قيمتها هنا وهتتسجل خامات لوحدها ومش هتتخصم من حقه.';
+}
+$('eBuy').oninput=$('eAmt').oninput=buyUI;
+function setKind(k){eKind=k;document.querySelectorAll('#eKinds button,#eLab button').forEach(b=>b.classList.toggle('on',b.dataset.k===k));buyUI()}
 function fillKinds(){
   $('eLab').innerHTML=`<button type="button" data-k="${LAB}">${LAB}</button>`;
   $('eKinds').innerHTML=matKinds().map(k=>`<button type="button" data-k="${esc(k)}">${esc(k)}</button>`).join('')+'<button type="button" data-new style="border-style:dashed;color:var(--blue)">+ بيان جديد</button>';
@@ -635,6 +650,7 @@ function openEntry(type,id,pre){
   $('eTitle').textContent=e?'تعديل الحركة':type==='in'?'وارد جديد':'مصروف جديد';
   $('eAmt').value=e?e.amount:'';$('eDate').value=e?e.date:today();$('eDesc').value=e?e.desc:(pre.desc||'');
   $('eParty').value=e?(e.party||''):(pre.party||'');$('eNote').value=e?(e.note||''):'';
+  $('eBuy').value='';$('eBuyD').value='';buyUI();
   $('eDelBox').hidden=!e;$('dEntry').showModal();if(!e)setTimeout(()=>$('eAmt').focus(),50);
 }
 document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>setType(b.dataset.t));
@@ -642,6 +658,9 @@ $('eItem').onchange=()=>{$('eNewItem').hidden=$('eItem').value!=='__new';if(!$('
 $('fEntry').onsubmit=ev=>{
   const amount=parseFloat($('eAmt').value);
   if(!(amount>0)){ev.preventDefault();toast('اكتب المبلغ');return}
+  const buy=eType==='out'&&eKind===LAB?parseFloat($('eBuy').value)||0:0;
+  if(buy<0||(buy&&buy>=amount)){ev.preventDefault();toast('المشتريات لازم تكون أقل من المبلغ');return}
+  if(buy&&!$('eParty').value.trim()){ev.preventDefault();toast('اكتب اسم الصنايعي');return}
   let item='',kind='',party='';
   if(eType==='out'){
     if($('eItem').value==='__new'){const n=$('eNewItem').value.trim();if(!n){ev.preventDefault();toast('اكتب اسم البند');return}item=newItem(n).id}
@@ -651,6 +670,11 @@ $('fEntry').onsubmit=ev=>{
   const data={type:eType,amount,date:$('eDate').value||today(),desc:$('eDesc').value.trim(),item,kind,party,note:$('eNote').value.trim(),updatedAt:now()};
   if(editId)Object.assign(db.entries.find(x=>x.id===editId),data);
   else db.entries.push({id:uid(),createdAt:now(),deleted:false,...data});
+  if(buy){
+    const bd=$('eBuyD').value.trim()||'مشتريات',en=editId?db.entries.find(x=>x.id===editId):db.entries[db.entries.length-1];
+    en.amount=Math.round((amount-buy)*100)/100;en.note=[data.note,`من ${fmt(amount)}: منها ${bd} ${fmt(buy)} متسجلة خامات`].filter(Boolean).join(' · ');
+    db.entries.push({id:uid(),createdAt:now(),deleted:false,type:'out',amount:buy,date:data.date,desc:bd,item,kind:matKinds()[0],party,note:'مشتريات من فلوس '+party,buy:true,updatedAt:now()});
+  }
   save();toast('تم الحفظ');
 };
 $('eCancel').onclick=()=>$('dEntry').close();
