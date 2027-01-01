@@ -390,7 +390,7 @@ input[type=number]{-moz-appearance:textfield;appearance:textfield}input[type=num
     </div>
     <input type="file" id="impFile" accept=".json,application/json" hidden>
     <input type="file" id="impXlFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
-    <div class="note">«تحديث من Excel» بيقرأ صفحة «حركة» من ملف VYE_Finish ويعدّل الحركات هنا على أساسها. مش بيحذف أي حركة.</div>
+    <div class="note">«تحديث من Excel» بيقرأ صفحة «حركة» وصفحة «ملاحظات» من ملف VYE_Finish ويحدّث التطبيق على أساسهم. مش بيحذف حاجة.</div>
   </div>
 
   <div class="btns">
@@ -977,7 +977,9 @@ $('impFile').onchange=async ev=>{
   ev.target.value='';
 };
 
-/* ===== Update the entries from the VYE_Finish workbook (sheet «حركة») ===== */
+/* ===== Update the entries from the VYE_Finish workbook (sheets «حركة» and «ملاحظات») ===== */
+// this app has no sub-items
+const topItems=()=>items(),fam=id=>[id];
 async function xlUnzip(buf,want){
   const v=new DataView(buf),u=new Uint8Array(buf),td=new TextDecoder();let e=buf.byteLength-22;
   while(e>=0&&v.getUint32(e,true)!==0x06054b50)e--;if(e<0)throw new Error('الملف مش ملف Excel');
@@ -994,25 +996,30 @@ async function xlLedger(buf){
   const z=await xlUnzip(buf,n=>/^xl\/(workbook\.xml|sharedStrings\.xml|_rels\/workbook\.xml\.rels|worksheets\/[^\/]+\.xml)$/.test(n));
   const P=async n=>z[n]?new DOMParser().parseFromString(await z[n](),'application/xml'):null,T=(d,t)=>[...d.getElementsByTagNameNS('*',t)];
   const wb=await P('xl/workbook.xml'),rl=await P('xl/_rels/workbook.xml.rels');if(!wb||!rl)throw new Error('الملف مش ملف Excel');
-  const sh=T(wb,'sheet').find(s=>s.getAttribute('name').trim()==='حركة');if(!sh)throw new Error('مفيش صفحة اسمها «حركة» في الملف');
-  const rid=[...sh.attributes].find(a=>a.localName==='id').value,tg=T(rl,'Relationship').find(r=>r.getAttribute('Id')===rid).getAttribute('Target').replace(/^\/?(xl\/)?/,'xl/');
+  const SH=n=>T(wb,'sheet').find(s=>s.getAttribute('name').trim()===n),path=sh=>{const rid=[...sh.attributes].find(a=>a.localName==='id').value;return T(rl,'Relationship').find(r=>r.getAttribute('Id')===rid).getAttribute('Target').replace(/^\/?(xl\/)?/,'xl/')};
+  const sh=SH('حركة'),nh=SH('ملاحظات');if(!sh)throw new Error('مفيش صفحة اسمها «حركة» في الملف');
   const sd=await P('xl/sharedStrings.xml'),txt=x=>T(x,'t').filter(t=>t.parentNode.localName!=='rPh').map(t=>t.textContent).join(''),SS=sd?T(sd,'si').map(txt):[];
-  let H=null;const rows=[];
-  for(const r of T(await P(tg),'row')){
-    const o={};for(const c of T(r,'c')){const k=c.getAttribute('r').replace(/\d/g,''),t=c.getAttribute('t'),x=T(c,'v')[0];
-      o[k]=t==='s'?SS[+x.textContent]:t==='inlineStr'?txt(c):x?(t==='str'||t==='e'?x.textContent:+x.textContent):''}
+  let H=null;const rows=[];rows.notes=[];
+  const cells=r=>{const o={};for(const c of T(r,'c')){const k=c.getAttribute('r').replace(/\d/g,''),t=c.getAttribute('t'),x=T(c,'v')[0];
+      o[k]=t==='s'&&x?SS[+x.textContent]:t==='inlineStr'?txt(c):x?(t==='str'||t==='e'?x.textContent:+x.textContent):''}return o};
+  if(nh){let N=null;for(const r of T(await P(path(nh)),'row')){const o=cells(r);
+    if(!N){const inv=Object.fromEntries(Object.entries(o).map(([k,x])=>[String(x).trim(),k]));if(inv['بند']&&inv['البيان'])N=inv;continue}
+    const S=n=>String(N[n]?o[N[n]]??'':'').trim();if(S('بند')&&S('البيان'))rows.notes.push({item:S('بند'),need:S('النوع')==='احتياج',t:S('البيان'),qty:S('الكمية'),price:+S('السعر المتوقع')||0,done:!!S('تم'),note:S('ملاحظات')})}}
+  for(const r of T(await P(path(sh)),'row')){
+    const o=cells(r);
     if(!H){const inv=Object.fromEntries(Object.entries(o).map(([k,x])=>[String(x).trim(),k]));if(inv['بيان']&&inv['بند']&&inv['منصرف'])H=inv;continue}
     const g=n=>H[n]?o[H[n]]??'':'',S=n=>String(g(n)).trim(),i=+g('وارد')||0,a=+g('منصرف')||0;if(!i&&!a)continue;
     const q=g('تاريخ');rows.push({row:+r.getAttribute('r'),type:i?'in':'out',amount:Math.round((i||a)*100)/100,date:typeof q==='number'&&q>0?new Date(Date.UTC(1899,11,30)+Math.floor(q)*864e5).toISOString().slice(0,10):'',desc:S('بيان'),item:S('بند'),party:S('صاحب الحساب'),kind:S('النوع'),note:S('ملاحظات')});
   }
   if(!H||!rows.length)throw new Error('مفيش حركات في صفحة «حركة»');return rows;
 }
+const topName=id=>{const i=itemById(id),p=i&&i.parent&&itemById(i.parent);return p?p.name:i?i.name:''};
 const xlKind=k=>k==='مصنعيات'?LAB:k;
 const xlParty=p=>/^(بدون|نثريات|إكراميات)$/.test(p)?'':p.replace(/ و (?=\S)/g,' و');
 function xlPlan(rows){
   const E=live(),used=new Set(),nm=x=>x.replace(/\s+/g,'');
   const go=f=>rows.forEach(x=>{if(x.e)return;const e=E.find(e=>!used.has(e.id)&&e.type===x.type&&Math.abs(e.amount-x.amount)<.005&&f(x,e));if(e){x.e=e;used.add(e.id)}});
-  const D=(x,e)=>x.date===e.date,B=(x,e)=>nm(x.desc)===nm(e.desc||''),I=(x,e)=>x.type==='in'||itemName(e.item)===x.item;
+  const D=(x,e)=>x.date===e.date,B=(x,e)=>nm(x.desc)===nm(e.desc||''),I=(x,e)=>x.type==='in'||topName(e.item)===x.item;
   go((x,e)=>D(x,e)&&B(x,e)&&I(x,e));go((x,e)=>D(x,e)&&B(x,e));go((x,e)=>D(x,e)&&I(x,e));go(D);go((x,e)=>B(x,e)&&I(x,e));
   const bad=rows.filter(x=>!x.e&&(!x.date||(x.type==='out'&&!x.item))),left=E.filter(e=>!used.has(e.id));
   let add=rows.filter(x=>!x.e&&!bad.includes(x));
@@ -1021,14 +1028,25 @@ function xlPlan(rows){
     for(let m=1;m<1<<A.length;m++){let t=0;for(let i=0;i<A.length;i++)if(m>>i&1)t+=Math.round(A[i].amount*100);if(t===c){A.forEach((e,i)=>m>>i&1&&split.add(e.id));return false}}return true});
   const upd=[];rows.filter(x=>x.e).forEach(x=>{const e=x.e,c={};
     if(x.date&&x.date!==e.date)c.date=x.date;if(x.desc&&x.desc!==(e.desc||''))c.desc=x.desc;if(x.note&&!e.note)c.note=x.note;
-    if(x.type==='out'){if(x.item&&x.item!==itemName(e.item))c.item=x.item;if(x.kind&&xlKind(x.kind)!==e.kind)c.kind=xlKind(x.kind);if(x.party&&xlParty(x.party)!==(e.party||''))c.party=xlParty(x.party)}
+    if(x.type==='out'){if(x.item&&x.item!==topName(e.item))c.item=x.item;if(x.kind&&xlKind(x.kind)!==e.kind)c.kind=xlKind(x.kind);if(x.party&&xlParty(x.party)!==(e.party||''))c.party=xlParty(x.party)}
     if(Object.keys(c).length)upd.push({e,c})});
   return {upd,add,bad,left:left.filter(e=>!split.has(e.id))};
 }
+function xlNotes(N){
+  const nm=x=>x.replace(/\s+/g,''),out=[];
+  N.forEach(x=>{const top=topItems().find(i=>i.name.trim()===x.item),F=top?fam(top.id):[];
+    const hit=x.need?needs().find(n=>F.includes(needItem(n))&&nm(n.name)===nm(x.t)):F.map(itemById).flatMap(i=>(i.points||[]).map(p=>({i,p}))).find(o=>nm(o.p.t)===nm(x.t));
+    if(!hit)out.push({x});else if(x.done&&!(x.need?hit.done:hit.p.done))out.push({x,hit})});
+  return out;
+}
 function xlApply(pl){
-  const t=now(),iid=n=>(items().find(i=>i.name.trim()===n)||newItem(n)).id,K=k=>{if(k&&k!==LAB&&!db.meta.kinds.includes(k)){db.meta.kinds.push(k);db.meta.updatedAt=t}return k};
+  const t=now(),iid=n=>(topItems().find(i=>i.name.trim()===n)||newItem(n)).id,K=k=>{if(k&&k!==LAB&&!matKinds().includes(k)){db.meta.kinds.push(k);db.meta.updatedAt=t}return k};
   pl.upd.forEach(({e,c})=>{if(e.buy==null&&(e.note||'').startsWith('مشتريات من فلوس'))e.buy=true;if(c.item)c.item=iid(c.item);if(c.kind)K(c.kind);Object.assign(e,c,{updatedAt:t})});
   pl.add.forEach((x,i)=>{const o=x.type==='out';db.entries.push({id:uid(),createdAt:t+i,deleted:false,type:x.type,amount:x.amount,date:x.date,desc:x.desc,item:o?iid(x.item):'',kind:o?K(xlKind(x.kind)||'خامات'):'',party:o?xlParty(x.party):'',note:x.note,updatedAt:t})});
+  pl.notes.forEach(({x,hit},i)=>{
+    if(x.need){if(hit)setNeedDone(hit,true);else{const n={id:uid(),name:x.t,item:iid(x.item),qty:x.qty,price:x.price,urgent:false,note:x.note,done:false,deleted:false,createdAt:t+i,updatedAt:t};if(x.done)setNeedDone(n,true);db.needs.push(n)}}
+    else if(hit){hit.p.done=true;hit.i.updatedAt=t}
+    else{const it=itemById(iid(x.item));(it.points=it.points||[]).push({id:uid(),t:x.t+(x.note?' — '+x.note:''),done:x.done});it.updatedAt=t}});
   save();
 }
 $('impXl').onclick=()=>$('impXlFile').click();
@@ -1036,10 +1054,11 @@ $('impXlFile').onchange=async ev=>{
   const f=ev.target.files[0];ev.target.value='';if(!f)return;
   try{
     if(typeof DecompressionStream==='undefined')throw new Error('المتصفح قديم — حدّث الجهاز وجرّب تاني');
-    const pl=xlPlan(await xlLedger(await f.arrayBuffer())),mx=(a,g)=>a.slice(0,5).map(g).join('\n')+(a.length>5?'\n…':'');
+    const R=await xlLedger(await f.arrayBuffer()),pl=xlPlan(R),mx=(a,g)=>a.slice(0,5).map(g).join('\n')+(a.length>5?'\n…':'');
+    pl.notes=xlNotes(R.notes);
     const rest=(pl.left.length?`\n\nفي التطبيق ومش في الملف (${pl.left.length}) — هتفضل زي ما هي:\n`+mx(pl.left,e=>`• ${e.date} · ${e.desc||''} · ${fmt(e.amount)}`):'')+(pl.bad.length?`\n\nسطور ناقصة بند أو تاريخ (${pl.bad.length}) — مش هتتضاف:\n`+mx(pl.bad,x=>`• سطر ${x.row} · ${x.desc} · ${fmt(x.amount)}`):'');
-    if(!pl.upd.length&&!pl.add.length){alert('التطبيق مطابق للملف، مفيش حاجة تتغير.'+rest);return}
-    if(!confirm(`حركات هتتعدل: ${pl.upd.length}\nحركات جديدة: ${pl.add.length}${pl.add.length?'\n'+mx(pl.add,x=>`• ${x.date} · ${x.desc} · ${fmt(x.amount)}`):''}${rest}\n\nنكمل؟`))return;
+    if(!pl.upd.length&&!pl.add.length&&!pl.notes.length){alert('التطبيق مطابق للملف، مفيش حاجة تتغير.'+rest);return}
+    if(!confirm(`حركات هتتعدل: ${pl.upd.length}\nحركات جديدة: ${pl.add.length}${pl.add.length?'\n'+mx(pl.add,x=>`• ${x.date} · ${x.desc} · ${fmt(x.amount)}`):''}${pl.notes.length?`\nملاحظات واحتياجات هتتحدث: ${pl.notes.length}\n`+mx(pl.notes,o=>`• ${o.x.item} · ${o.x.t}${o.hit?' (تم)':''}`):''}${rest}\n\nنكمل؟`))return;
     xlApply(pl);$('dSet').close();toast('تم التحديث من Excel ✓');
   }catch(e){toast(e.message||'الملف غير صالح')}
 };
